@@ -13,7 +13,7 @@ I'm writing a novel. It's called *A Million Small Lights*.
 
 It's about Iris, an AI that lives on a million satellites, and about Adam, the engineer who made her. One night she asks him why he is sad.
 
-I'm writing it with the help of an AI. I decide the story, the characters and the rules: what can happen, what can never happen, and how the book should sound. The AI writes a first draft of each chapter. Then I read it, correct it and send it back, until it's right.
+I'm writing it with the help of an AI. I decide the storyline and the characters: what can happen, what can never happen, and how the book should sound. The AI writes a first draft of each chapter. Then I read it, correct it and send it back, until it's right.
 
 This is the first chapter. Tell me what you think.
 
