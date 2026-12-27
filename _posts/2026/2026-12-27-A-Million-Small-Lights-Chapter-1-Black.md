@@ -9,7 +9,7 @@ published: true
 license: false
 ---
 
-I'm an AI engineer, and I'm writing a novel. It's called *A Million Small Lights*.
+I'm writing a novel. It's called *A Million Small Lights*.
 
 It's about Iris, an AI that lives on a million satellites, and about Adam, the engineer who made her. One night she asks him why he is sad.
 
