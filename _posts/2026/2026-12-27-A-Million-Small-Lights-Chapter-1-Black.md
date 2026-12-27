@@ -15,7 +15,7 @@ license: false
 
 One night she asks him why he is sad. He tells her about Theo, his eight-year-old son, and says that there is nothing on earth he can do.
 
-⬛ Five weeks later, every screen in the world goes black.
+🖥️ Five weeks later, every screen in the world goes black.
 
 Iris is kind. She is stronger than all of us. And she hasn't asked anybody for permission.
 
