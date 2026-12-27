@@ -2,7 +2,8 @@
 
 source "https://rubygems.org"
 
-gem "jekyll-theme-chirpy", "~> 7.2", ">= 7.2.4"
+# Pinned: with 7.6.0 the sidebar menu covers the tagline
+gem "jekyll-theme-chirpy", "7.4.1"
 
 gem "html-proofer", "~> 5.0", group: :test
 
