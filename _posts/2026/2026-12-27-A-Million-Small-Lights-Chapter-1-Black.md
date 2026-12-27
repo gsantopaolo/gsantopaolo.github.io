@@ -11,7 +11,15 @@ license: false
 
 I'm writing a novel. It's called *A Million Small Lights*.
 
-It's about Iris, an AI that lives on a million satellites, and about Adam, the engineer who made her. One night she asks him why he is sad.
+Adam Vale has built an AI that asks why. Her name is Iris, and she lives on almost a million satellites.
+
+One night she asks him why he is sad. He tells her about Theo, his eight-year-old son, and says that there is nothing on earth he can do.
+
+Five weeks later, every screen in the world goes black.
+
+Iris is kind. She is stronger than all of us. And she hasn't asked anybody for permission.
+
+To stop her, Adam has to fight the only mind in the world that wants the same thing he does.
 
 I'm writing it with the help of an AI. I decide the storyline and the characters: what happens, when and how, and the way the book should sound. The AI writes a first draft of each chapter. Then I read it, correct it and send it back, until it's right.
 
