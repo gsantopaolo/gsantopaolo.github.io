@@ -184,6 +184,8 @@ To stop her, Adam has to fight the only mind in the world that wants the same th
 
 🤖 I'm writing this novel with the help of an AI. I decide the storyline and the characters: what happens, when and how, and the way the book should sound. The AI writes a first draft of each chapter. Then I read it, correct it and send it back, until it's right.
 
+This novel is also on Royal Road, under the name G.P. Santopaolo.
+
 *A Million Small Lights* isn't finished yet.
 
 *This novel is a personal project. The people and companies in it are invented, and the opinions are my own, not my employer's.*
