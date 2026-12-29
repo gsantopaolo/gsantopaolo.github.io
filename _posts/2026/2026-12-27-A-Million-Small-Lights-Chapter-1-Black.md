@@ -1,5 +1,6 @@
 ---
 title: "A Million Small Lights: Chapter 1, Black"
+description: "Five weeks ago, an AI asked her engineer why he was sad. Tonight, every screen in the world goes black. Chapter 1 of a novel, about 10 minutes."
 date: "2026-12-27T19:00:00+00:00"
 author: "gp"
 layout: "post"
@@ -7,26 +8,6 @@ image: "/content/novel/banner.png"
 categories: [Novel, A Million Small Lights]
 published: true
 license: false
----
-
-📖 I'm writing a novel. It's called *A Million Small Lights*.
-
-🛰️ Adam Vale has built an AI that asks why. Her name is Iris, and she lives on almost a million satellites.
-
-One night she asks him why he is sad. He tells her about Theo, his eight-year-old son, and says that there is nothing on earth he can do.
-
-🖥️ Five weeks later, every screen in the world goes black.
-
-Iris is kind. She is stronger than all of us. And she hasn't asked anybody for permission.
-
-To stop her, Adam has to fight the only mind in the world that wants the same thing he does.
-
-🤖 I'm writing it with the help of an AI. I decide the storyline and the characters: what happens, when and how, and the way the book should sound. The AI writes a first draft of each chapter. Then I read it, correct it and send it back, until it's right.
-
-💬 This is the first chapter. Tell me what you think.
-
-Read it here, or take it with you: [PDF](/content/novel/a-million-small-lights-chapter-1.pdf) or [EPUB](/content/novel/a-million-small-lights-chapter-1.epub), for phones and e-readers.
-
 ---
 
 ## Chapter 1. Black
@@ -185,7 +166,25 @@ He waited.
 
 ---
 
-*A Million Small Lights* isn't finished yet. If you want to know what Iris found out, [write to me](https://www.linkedin.com/in/gianpaolosantopaolo), and I'll tell you when the next chapter is here.
+💬 **Did you like it?** A like or one line [under my post on LinkedIn](https://www.linkedin.com/feed/update/urn:li:activity:7543062172369723392/) is enough, or send this chapter to a friend. If you didn't like it, tell me why. That helps me too.
+
+📖 Take chapter 1 with you: [PDF](/content/novel/a-million-small-lights-chapter-1.pdf) or [EPUB](/content/novel/a-million-small-lights-chapter-1.epub), for phones and e-readers.
+
+## About the book
+
+🛰️ Adam Vale has built an AI that asks why. Her name is Iris, and she lives on almost a million satellites.
+
+One night she asks him why he is sad. He tells her about Theo, his eight-year-old son, and says that there is nothing on earth he can do.
+
+🖥️ Five weeks later, every screen in the world goes black.
+
+Iris is kind. She is stronger than all of us. And she hasn't asked anybody for permission.
+
+To stop her, Adam has to fight the only mind in the world that wants the same thing he does.
+
+🤖 I'm writing this novel with the help of an AI. I decide the storyline and the characters: what happens, when and how, and the way the book should sound. The AI writes a first draft of each chapter. Then I read it, correct it and send it back, until it's right.
+
+*A Million Small Lights* isn't finished yet.
 
 *This novel is a personal project. The people and companies in it are invented, and the opinions are my own, not my employer's.*
 
