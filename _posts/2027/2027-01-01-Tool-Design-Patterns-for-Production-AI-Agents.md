@@ -36,8 +36,8 @@ The definitions alone can be expensive. Anthropic gives an example of five MCP s
 
 Two ways to bring that down:
 
-- Merge operations that share their inputs. Anthropic's docs suggest one tool with an `action` parameter in place of `create_pr`, `review_pr` and `merge_pr` [3]. I would stop merging where the risk changes: looking up an experiment and starting a job need different permissions, so they stay separate tools.
-- Load definitions on demand when the catalog is large. In Anthropic's internal tests on MCP evaluations, tool search raised Opus 4.5 from 79.5% to 88.1% accuracy [2]. That is a vendor testing its own feature, so measure it on your catalog.
+- Merge operations that share their inputs. Renaming, tagging and archiving an experiment all need an experiment id and little else, so `experiments_rename`, `experiments_tag` and `experiments_archive` can become one `experiments_update` with an `action` parameter. Anthropic's docs recommend the same [3]. I would stop merging where the risk changes: starting a job spends GPU-hours, so `jobs_start` stays a separate tool.
+- Load definitions on demand when the catalog is large. Say the agent can reach your cluster, your code repository, your ticket system and your chat. For "train the baseline again with another seed" it needs two tools out of perhaps a hundred. With tool search [2], it starts with one small search tool, looks for "start a training job", and loads only the definitions that match.
 
 Prefix the names as well. `experiments_search` says what it searches, and it still makes sense when a second server brings its own `search`.
 
