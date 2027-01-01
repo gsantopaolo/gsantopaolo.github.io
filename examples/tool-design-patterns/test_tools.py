@@ -48,6 +48,11 @@ def test_offset_reaches_older_experiments(ctx):
     assert [e["experiment_id"] for e in page] == ["exp_1001"]
 
 
+def test_experiment_without_a_loss_is_still_listed(ctx):
+    del ctx.experiments["exp_1002"]["eval_loss"]
+    assert search(ctx)["content"]["experiments"][0]["eval_loss"] is None
+
+
 def test_concise_drops_config_and_data_paths(ctx):
     concise, detailed = search(ctx), search(ctx, response_format="detailed")
     assert "config" not in concise["content"]["experiments"][0]
@@ -81,6 +86,7 @@ def test_refused_values_get_a_hint_with_the_allowed_range(ctx):
 def test_errors_name_the_next_step(ctx):
     assert "experiments_search" in start(ctx, "exp_9999")["content"]["hint"]
     assert tools.dispatch(ctx, "nope", {})["content"]["reason"] == "unknown_tool"
+    assert tools.dispatch(ctx, ["nope"], {})["content"]["reason"] == "unknown_tool"
 
 
 def test_archived_experiment_is_not_trained(ctx):
@@ -95,6 +101,12 @@ def test_retry_after_lost_answer_starts_one_job(ctx, error):
     assert start(ctx)["content"]["reason"] == "outcome_unknown"
     assert start(ctx)["content"]["status"] == "started"
     assert len(ctx.cluster.jobs) == 1
+
+
+def test_retry_finds_the_job_even_if_the_experiment_is_gone(ctx):
+    start(ctx)
+    del ctx.experiments["exp_1001"]
+    assert start(ctx)["content"]["already_started"]
 
 
 def test_default_seed_and_seed_zero_are_the_same_job(ctx):
@@ -136,8 +148,9 @@ def test_replay_is_reported_as_started_even_after_later_jobs(ctx):
     assert ctx.cluster.gpu_hours_booked("support-classifier") == 170
 
 
-def test_unserializable_result_does_not_escape_dispatch(ctx):
-    ctx.experiments["exp_1001"]["created_at"] = object()
+@pytest.mark.parametrize("value", [object(), float("nan")])
+def test_result_that_is_not_valid_json_is_an_error(ctx, value):
+    ctx.experiments["exp_1001"]["created_at"] = value
     ctx.experiments.pop("exp_1002")
     assert search(ctx, response_format="detailed")["content"]["reason"] == "internal_error"
 

@@ -92,7 +92,7 @@ Everything a tool returns stays in the context and is paid for again on each fol
 page = matches[offset:offset + limit]
 if response_format == "concise":
     keep = ("experiment_id", "name", "status", "eval_loss")
-    page = [{k: e[k] for k in keep} for e in page]
+    page = [{k: e.get(k) for k in keep} for e in page]
 return {"experiments": page, "total_matches": len(matches), "response_format": response_format}
 ```
 
@@ -211,7 +211,7 @@ def test_retry_after_lost_answer_starts_one_job(ctx, error):
     assert len(ctx.cluster.jobs) == 1
 ```
 
-The example has 28 tests and they run in well under a second. They say nothing about whether a model will choose the right tool. For that you need an eval: real user requests, the real model, and a check on which tools it called with which arguments. Include requests where the right answer is to call nothing. Run it again whenever you edit a description, because a wording that wins one request can lose another.
+The example has 31 tests and they run in well under a second. They say nothing about whether a model will choose the right tool. For that you need an eval: real user requests, the real model, and a check on which tools it called with which arguments. Include requests where the right answer is to call nothing. Run it again whenever you edit a description, because a wording that wins one request can lose another.
 
 ## What the example leaves out
 

@@ -13,4 +13,4 @@ The experiments and the GPU cluster are in-memory fakes. Before you use the patt
 - Check who is asking. These tools let the caller use every project. If your users should not see each other's work, put the user's identity in `Context` and check it in both tools.
 - Store approvals and jobs in a database, and hold a lock on the project from the limit check until the job is recorded.
 - Count GPU-hours per day or per month. The example never resets them.
-- Replace `validate` with a full JSON Schema library. Keep a full match on ids, because `$` in Python accepts a trailing newline.
+- Replace `validate` with a full JSON Schema library. Keep a full match on ids, because `$` in Python accepts a trailing newline. Convert whole numbers such as `4.0` to `4` before the key is built: JSON Schema accepts both as integers, and they would give two keys.

@@ -149,18 +149,11 @@ def experiments_search(ctx, project_name, limit=5, offset=0, response_format="co
     page = matches[offset:offset + limit]
     if response_format == "concise":
         keep = ("experiment_id", "name", "status", "eval_loss")
-        page = [{k: e[k] for k in keep} for e in page]
+        page = [{k: e.get(k) for k in keep} for e in page]
     return {"experiments": page, "total_matches": len(matches), "response_format": response_format}
 
 
 def jobs_start(ctx, experiment_id, gpu_count, max_hours, seed=0):
-    experiment = ctx.experiments.get(experiment_id)
-    if experiment is None:
-        raise ToolError(
-            "experiment_not_found",
-            f"No experiment {experiment_id}.",
-            "Call experiments_search with the project name and use an experiment_id it returns.",
-        )
     args = {
         "experiment_id": experiment_id,
         "gpu_count": gpu_count,
@@ -173,6 +166,13 @@ def jobs_start(ctx, experiment_id, gpu_count, max_hours, seed=0):
     running = ctx.cluster.find(key)
     if running:
         return started(running, gpu_hours, already_started=True)
+    experiment = ctx.experiments.get(experiment_id)
+    if experiment is None:
+        raise ToolError(
+            "experiment_not_found",
+            f"No experiment {experiment_id}.",
+            "Call experiments_search with the project name and use an experiment_id it returns.",
+        )
     if experiment["status"] == "archived":
         raise ToolError(
             "experiment_archived",
@@ -246,12 +246,13 @@ def dispatch(ctx, name, args):
     """Run one tool call. Always returns a result the model can read."""
     started = time.monotonic()
     outcome = "ok"
+    known = isinstance(name, str) and name in HANDLERS
     try:
-        if name not in HANDLERS:
+        if not known:
             raise ToolError("unknown_tool", f"No tool {name}.", f"Use one of {sorted(HANDLERS)}.")
         validate(TOOLS[name]["input_schema"], args)
         result = {"is_error": False, "content": HANDLERS[name](ctx, **args)}
-        size = len(json.dumps(result))
+        size = len(json.dumps(result, allow_nan=False))
     except ToolError as err:
         outcome = err.reason
         content = {"reason": err.reason, "message": err.message, "hint": err.hint}
@@ -269,7 +270,7 @@ def dispatch(ctx, name, args):
         size = len(json.dumps(result))
     log.info(
         "tool=%s run_id=%s outcome=%s ms=%.1f result_bytes=%d",
-        name if name in HANDLERS else "unknown", ctx.run_id, outcome,
+        name if known else "unknown", ctx.run_id, outcome,
         (time.monotonic() - started) * 1000, size,
     )
     return result
