@@ -10,7 +10,7 @@ published: true
 mermaid: true
 ---
 
-An agent asks your payment tool for a 45.00 refund. The provider pays, but its answer gets lost and the call times out. The agent sees an error and tries again. Whether the customer now has 45.00 or 90.00 depends on how you built the tool, and no prompt will fix it afterwards.
+On Friday evening you ask an agent to start a training run on eight GPUs. The cluster starts the job, but its answer gets lost and the call times out. The agent sees an error and tries again. Whether you find one job or two on Monday depends on how you built the tool, and no prompt will fix it afterwards.
 
 This post continues the agent series. The earlier ones, on [ReAct](https://genmind.ch/posts/Building-ReAct-Agents-with-Microsoft-Agent-Framework-From-Theory-to-Production/), [Planning](https://genmind.ch/posts/Planning-Pattern-for-AI-Agents-Strategic-Reasoning-Before-Action/) and [multi-agent orchestration](https://genmind.ch/posts/Multi-Agent-Orchestration-Patterns-Building-Collaborative-AI-Teams/) covered how an agent decides what to do. This one covers the tools it calls. The code is plain Python with no dependencies, and the [full example with its tests](https://github.com/gsantopaolo/gsantopaolo.github.io/tree/main/examples/tool-design-patterns) is on GitHub.
 
@@ -23,7 +23,7 @@ This post continues the agent series. The earlier ones, on [ReAct](https://genmi
 | 3. Refuse bad input early | Invented arguments reach your backend |
 | 4. Return little, and say what you left out | Tool output fills the context window |
 | 5. Write errors for the model | The agent repeats the same failing call |
-| 6. Make writes idempotent | A retry pays, sends or books twice |
+| 6. Make writes idempotent | A retry starts, sends or books twice |
 | 7. Enforce approval in code | The agent talks itself past a rule in the prompt |
 
 If you only have time for two, start with 6 and 7, because getting those wrong can cost you money. Mistakes in the other five mostly cost accuracy and tokens.
@@ -36,10 +36,10 @@ The definitions alone can be expensive. Anthropic gives an example of five MCP s
 
 Two ways to bring that down:
 
-- Merge operations that share their inputs. Anthropic's docs suggest one tool with an `action` parameter in place of `create_pr`, `review_pr` and `merge_pr` [3]. I would stop merging where the risk changes: reading an order and refunding it need different permissions, so they stay separate tools.
+- Merge operations that share their inputs. Anthropic's docs suggest one tool with an `action` parameter in place of `create_pr`, `review_pr` and `merge_pr` [3]. I would stop merging where the risk changes: looking up an experiment and starting a job need different permissions, so they stay separate tools.
 - Load definitions on demand when the catalog is large. In Anthropic's internal tests on MCP evaluations, tool search raised Opus 4.5 from 79.5% to 88.1% accuracy [2]. That is a vendor testing its own feature, so measure it on your catalog.
 
-Prefix the names as well. `orders_search` and `orders_refund` tell the model what belongs together, and they still make sense when a second server brings its own `search`.
+Prefix the names as well. `experiments_search` says what it searches, and it still makes sense when a second server brings its own `search`.
 
 ## 2. Write the description as a prompt
 
@@ -49,37 +49,38 @@ This is the one for the search tool in the example:
 
 ```python
 "description": (
-    "Find a customer's orders by email address, newest first. Returns order_id, "
-    "status, total_cents and item names for each order. Use it to get the order_id "
-    "that orders_refund needs. It does not search by product or by date. Shipping "
-    "and payment fields are left out unless you pass response_format='detailed'."
+    "Find the experiments of one project, newest first. Returns experiment_id, name, "
+    "status and eval_loss for each. Use it to get the experiment_id that jobs_start "
+    "needs. It does not search by metric or by date. The training config and the "
+    "data paths are left out unless you pass response_format='detailed'."
 ),
 ```
 
-It says what comes back, which tool needs the result, what the tool cannot do, and what it withholds. Keep the sentence about what it cannot do. Without it, the model may put a product name in the email field.
+It says what comes back, which tool needs the result, what the tool cannot do, and what it withholds. Keep the sentence about what it cannot do. Without it, the model may put "lowest loss" in the project field.
 
-Name parameters after what they hold. `customer_email` is better than `customer`, and `amount_cents` is better than `amount`, because 45 could be 45 cents or 45 francs.
+Name parameters after what they hold. `project_name` is better than `project`, and `max_hours` is better than `duration`, because 90 could be minutes or hours.
 
 ## 3. Refuse bad input early
 
 A schema narrows what the model can send: an `enum` for a closed set, a `pattern` for an id, a `minimum` and `maximum` for a number, and `additionalProperties: false` for everything you did not think of.
 
 ```python
-"order_id": {
+"experiment_id": {
     "type": "string",
-    "pattern": r"^ord_[0-9]{4}$",
-    "description": "Order id from orders_search, e.g. ord_1001.",
+    "pattern": r"^exp_[0-9]{4}$",
+    "description": "Experiment id from experiments_search, e.g. exp_1001.",
 },
-"amount_cents": {
+"max_hours": {
     "type": "integer",
     "minimum": 1,
-    "description": "Amount to refund in cents: 1250 means 12.50.",
+    "maximum": 72,
+    "description": "The cluster stops the job after this many hours.",
 },
 ```
 
 Some model APIs can constrain the arguments to your schema. Turn that on, and validate on the server anyway. The MCP specification says servers MUST "validate all tool inputs" [4], and your tool may have callers that never went through that API.
 
-One detail in Python: check with `re.fullmatch`. With `re.match`, the same pattern accepts `"ord_1001\n"`, because `$` also matches before a trailing newline.
+One detail in Python: check with `re.fullmatch`. With `re.match`, the same pattern accepts `"exp_1001\n"`, because `$` also matches before a trailing newline.
 
 Also decide what the model must never supply. The run id, the user's identity and the approval state come from your harness. If `approved` were a parameter, sooner or later the model would set it to `true`.
 
@@ -90,14 +91,14 @@ Everything a tool returns stays in the context and is paid for again on each fol
 ```python
 page = matches[offset:offset + limit]
 if response_format == "concise":
-    keep = ("order_id", "status", "total_cents", "items")
-    page = [{k: o[k] for k in keep} for o in page]
-return {"orders": page, "total_matches": len(matches), "response_format": response_format}
+    keep = ("experiment_id", "name", "status", "eval_loss")
+    page = [{k: e[k] for k in keep} for e in page]
+return {"experiments": page, "total_matches": len(matches), "response_format": response_format}
 ```
 
-With the two small orders in the example, the detailed result is 918 bytes and the concise one is 283. Anthropic shows a similar ratio for a Slack thread: 206 tokens against 72 [1].
+With the two small experiments in the example, the detailed result is 832 bytes and the concise one is 277. Anthropic shows a similar ratio for a Slack thread: 206 tokens against 72 [1].
 
-`total_matches` matters as much as the cut. If a tool returns five orders out of forty without saying so, the agent will tell the customer that they have five orders.
+`total_matches` matters as much as the cut. If a tool returns five experiments out of forty without saying so, the agent will compare those five and report the best one as the best of the project.
 
 ## 5. Write errors for the model
 
@@ -109,35 +110,35 @@ In the example, every expected error has a stable `reason` for your dashboards, 
 {
   "is_error": true,
   "content": {
-    "reason": "order_not_found",
-    "message": "No order ord_9999.",
-    "hint": "Call orders_search with the customer's email and use an order_id it returns."
+    "reason": "experiment_not_found",
+    "message": "No experiment exp_9999.",
+    "hint": "Call experiments_search with the project name and use an experiment_id it returns."
   }
 }
 ```
 
-Unexpected exceptions get the opposite treatment. The stack trace goes to your log, and the model only learns that the tool failed and that it should stop. A raw traceback wastes tokens and can leak hostnames, queries or customer data into a conversation.
+Unexpected exceptions get the opposite treatment. The stack trace goes to your log, and the model only learns that the tool failed and that it should stop. A raw traceback wastes tokens and can leak hostnames, queries or private data into a conversation.
 
-Be careful with hints on anything that moves money. When a refund is larger than what is left on the order, an obvious hint is "retry with 4500 or less". An agent will follow it and refund an amount nobody asked for. The example tells it to go back to the user.
+Be careful with hints on anything that costs money. When a job does not fit in the project's quota, an obvious hint is "retry with 40 GPU-hours or less". An agent may follow it and start a shorter training run that nobody asked for. The example tells it to go back to the user.
 
 ## 6. Make writes idempotent
 
-After a timeout on a write, like the refund in the introduction, the tool does not know whether the write happened, and it should say so. What makes the retry safe is an idempotency key: the provider remembers the key and does not perform the same operation twice. Stripe's API works this way, and it also returns an error if you reuse a key with different parameters [5].
+After a timeout on a write, like the training job in the introduction, the tool does not know whether the write happened, and it should say so. What makes the retry safe is an idempotency key: the service remembers the key and does not perform the same operation twice. Amazon EC2 works this way when you start instances with a client token: a retry with the same token and the same parameters in the same Region starts nothing new, and different parameters can return an error [5].
 
 ```mermaid
 sequenceDiagram
     participant A as Agent
-    participant T as orders_refund
-    participant P as Payment provider
-    A->>T: refund ord_1001, 4500 cents
-    T->>P: refund with key K
-    P-->>P: pays, stores K
-    P--xT: answer lost
+    participant T as jobs_start
+    participant C as GPU cluster
+    A->>T: train exp_1001
+    T->>C: start with key K
+    C-->>C: starts job_1, stores K
+    C--xT: answer lost
     T-->>A: outcome_unknown, call again
-    A->>T: refund ord_1001, 4500 cents
-    T->>P: refund with the same key K
-    P-->>T: already done, refund re_1
-    T-->>A: refunded, re_1
+    A->>T: train exp_1001
+    T->>C: anything running for key K?
+    C-->>T: yes, job_1
+    T-->>A: already started, job_1
 ```
 
 The harder part is choosing the key. A fresh key for each tool call does not help, because the model's retry is a new tool call. Asking the model for a key means trusting it to repeat the same string. The example derives the key from what the agent is trying to do:
@@ -149,28 +150,29 @@ def action_key(ctx, name, args):
     return hashlib.sha256(raw.encode()).hexdigest()
 ```
 
-The drawback is that two refunds of 10.00 on the same order in the same run count as one. The result therefore carries `already_refunded: true` on a repeat, so the agent does not report 20.00. For refunds I prefer that mistake to the other one. For a tool that posts chat messages you may choose differently.
+The drawback is that two equal jobs in the same run count as one, even when you want both. The result therefore carries `already_started: true` on a repeat, so the agent does not report two jobs. If you do want to train the same experiment twice, the seed is an argument, and a different seed gives a different key.
 
-The replay check has to come before every other check. Otherwise a repeated refund can run into a limit that later refunds used up, and the tool reports "not paid" for money that has left.
+The replay check has to come before every other check. Otherwise a repeated call can run into a limit that later jobs used up, and the tool reports "not started" for a job that is running.
 
-The key covers one run only. A new run that picks up the same request gets a new key, so use a durable request id if your runs can restart. Provider keys also expire. Stripe's v1 API can remove them once they are at least 24 hours old [5], so an agent that resumes after a weekend needs its own record of what it has done.
+The key covers one run only. A new run that picks up the same request gets a new key, so use a durable request id if your runs can restart. Some services also forget old keys. Stripe's v1 API can remove them once they are at least 24 hours old [6], so an agent that resumes after a weekend needs its own record of what it has done.
 
 ## 7. Enforce approval in code
 
-"Always ask before refunding more than 100.00" in a system prompt is only an instruction, and a long conversation or an injected instruction can make the model ignore it. The check belongs in the tool:
+"Always ask before using more than 100 GPU-hours" in a system prompt is only an instruction, and a long conversation or an injected instruction can make the model ignore it. The check belongs in the tool:
 
 ```python
-key = action_key(ctx, "orders_refund", {"order_id": order_id, "amount_cents": amount_cents})
-earlier = ctx.payments.total_refunded(order_id)
+key = action_key(ctx, "jobs_start", args)
 ...
-# Count earlier refunds too, so that splitting a large refund does not avoid approval.
-if earlier + amount_cents > APPROVAL_LIMIT_CENTS and key not in ctx.approved:
-    return {"status": "needs_approval", "approval_id": key, "paid": False}
+booked = ctx.cluster.gpu_hours_booked(project_name)
+...
+# Count earlier jobs too, so that splitting a large job does not avoid approval.
+if booked + gpu_hours > APPROVAL_LIMIT_GPU_HOURS and key not in ctx.approved:
+    return {"status": "needs_approval", "approval_id": key, "started": False}
 ```
 
-The approval is tied to the same key, so a yes to 250.00 on one order covers that amount on that order and nothing else. `ctx.approved` is filled by your approval screen, and no tool can write to it.
+The approval is tied to the same key, so a yes to eight GPUs for 24 hours on one experiment covers that job and nothing else. `ctx.approved` is filled by your approval screen, and no tool can write to it.
 
-The `earlier` part is there for split refunds. If the limit looked at one call at a time, an agent that needs approval for 170.00 could send 90.00 and then 80.00 without asking anyone.
+The `booked` part is there for split jobs. If the limit looked at one call at a time, an agent that needs approval for 170 GPU-hours could start one job of 90 and another of 80 without asking anyone.
 
 `needs_approval` is a normal result here, because nothing went wrong. The agent can tell the user that a person has to confirm, and carry on with other work.
 
@@ -194,7 +196,7 @@ flowchart LR
     R --> M
 ```
 
-The dispatcher also writes one log line per call: tool, run id, outcome, duration and result size. It leaves the arguments out, because they contain customer data. Two numbers from that log are worth a chart. `outcome` by tool shows which description or schema confuses the model, and `result_bytes` shows which tool is filling the context.
+The dispatcher also writes one log line per call: tool, run id, outcome, duration and result size. It leaves the arguments out, because they can contain private data. Two numbers from that log are worth a chart. `outcome` by tool shows which description or schema confuses the model, and `result_bytes` shows which tool is filling the context.
 
 ## Test the tool, then test the model
 
@@ -202,25 +204,25 @@ Ordinary unit tests cover the tool. Start with the failures that cost the most:
 
 ```python
 @pytest.mark.parametrize("error", [TimeoutError, ConnectionResetError])
-def test_retry_after_lost_response_pays_once(ctx, error):
-    ctx.payments.fail_after_paying = error
-    assert refund(ctx)["content"]["reason"] == "outcome_unknown"
-    assert refund(ctx)["content"]["status"] == "refunded"
-    assert len(ctx.payments.refunds) == 1
+def test_retry_after_lost_answer_starts_one_job(ctx, error):
+    ctx.cluster.fail_after_starting = error
+    assert start(ctx)["content"]["reason"] == "outcome_unknown"
+    assert start(ctx)["content"]["status"] == "started"
+    assert len(ctx.cluster.jobs) == 1
 ```
 
-The example has 26 tests and they run in well under a second. They say nothing about whether a model will choose the right tool. For that you need an eval: real user requests, the real model, and a check on which tools it called with which arguments. Include requests where the right answer is to call nothing. Run it again whenever you edit a description, because a wording that wins one request can lose another.
+The example has 28 tests and they run in well under a second. They say nothing about whether a model will choose the right tool. For that you need an eval: real user requests, the real model, and a check on which tools it called with which arguments. Include requests where the right answer is to call nothing. Run it again whenever you edit a description, because a wording that wins one request can lose another.
 
 ## What the example leaves out
 
-The example trusts the caller with every customer's orders, as an internal support desk might. An agent that talks to customers needs the customer's identity from the harness, and both tools have to check it.
+The example lets the caller use every project. If your users should not see each other's work, the user's identity has to come from the harness, and both tools have to check it.
 
-Approvals and refunds live in memory, so a restart forgets them. In production they belong in a database, and the limit check and the payment must happen under a lock, or two parallel calls can both pass. The small `validate` function covers only the schema keywords used here; use a full JSON Schema library. Rate limits and real network timeouts are missing too.
+Approvals and jobs live in memory, so a restart forgets them. In production they belong in a database, and the limit check and the start must happen under a lock, or two parallel calls can both pass. The GPU-hours never reset either; a real limit counts per day or per month. The small `validate` function covers only the schema keywords used here; use a full JSON Schema library. Rate limits and real network timeouts are missing too.
 
 ## Where to start on Monday
 
-1. List your agent's tools and mark each one that pays, sends, books or deletes.
-2. For each marked tool, make the provider time out after it has done the work, and let the agent retry. Count the results.
+1. List your agent's tools and mark each one that starts, sends, books or deletes something.
+2. For each marked tool, make the service time out after it has done the work, and let the agent retry. Count the results.
 3. Look for rules that exist only in the system prompt, and move the ones that protect money or data into the tool.
 4. Read your last 50 tool errors as if you were the model. Rewrite the ones that do not tell you what to do next.
 
@@ -234,4 +236,6 @@ Approvals and refunds live in memory, so a restart forgets them. In production t
 
 [4] Model Context Protocol, "Tools", specification 2025-11-25. [modelcontextprotocol.io/specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
 
-[5] Stripe, "Idempotent requests", API reference. [docs.stripe.com/api/idempotent_requests](https://docs.stripe.com/api/idempotent_requests)
+[5] AWS, "Ensuring idempotency in Amazon EC2 API requests", Amazon EC2 Developer Guide. [docs.aws.amazon.com/ec2](https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html)
+
+[6] Stripe, "Idempotent requests", API reference. [docs.stripe.com/api/idempotent_requests](https://docs.stripe.com/api/idempotent_requests)

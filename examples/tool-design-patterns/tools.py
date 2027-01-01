@@ -1,8 +1,8 @@
 """Two agent tools and the dispatcher that guards them. Standard library only.
 
-The shop, its orders and the payment provider are in-memory fakes. The patterns are
-the point: task-shaped tools, strict inputs, errors the model can act on,
-idempotent writes, and approval enforced in code.
+The experiments and the GPU cluster are in-memory fakes. The patterns are the point:
+task-shaped tools, strict inputs, errors the model can act on, idempotent writes,
+and approval enforced in code.
 """
 
 import hashlib
@@ -14,68 +14,81 @@ from dataclasses import dataclass, field
 
 log = logging.getLogger("agent.tools")
 
-APPROVAL_LIMIT_CENTS = 10_000
-REFUNDABLE_STATUSES = {"paid", "shipped", "delivered"}
+APPROVAL_LIMIT_GPU_HOURS = 100
+QUOTA_GPU_HOURS = 500
 
 TOOLS = {
-    "orders_search": {
+    "experiments_search": {
         "description": (
-            "Find a customer's orders by email address, newest first. Returns order_id, "
-            "status, total_cents and item names for each order. Use it to get the order_id "
-            "that orders_refund needs. It does not search by product or by date. Shipping "
-            "and payment fields are left out unless you pass response_format='detailed'."
+            "Find the experiments of one project, newest first. Returns experiment_id, name, "
+            "status and eval_loss for each. Use it to get the experiment_id that jobs_start "
+            "needs. It does not search by metric or by date. The training config and the "
+            "data paths are left out unless you pass response_format='detailed'."
         ),
         "input_schema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["customer_email"],
+            "required": ["project_name"],
             "properties": {
-                "customer_email": {
+                "project_name": {
                     "type": "string",
-                    "pattern": r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
-                    "description": "Full email address, e.g. ada@example.com.",
+                    "pattern": r"^[a-z0-9-]{1,40}$",
+                    "description": "Project name in lower case, e.g. support-classifier.",
                 },
                 "limit": {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 20,
-                    "description": "Maximum orders to return. Default 5.",
+                    "description": "Maximum experiments to return. Default 5.",
                 },
                 "offset": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "Orders to skip, for the next page. Default 0.",
+                    "description": "Experiments to skip, for the next page. Default 0.",
                 },
                 "response_format": {
                     "type": "string",
                     "enum": ["concise", "detailed"],
-                    "description": "Default concise. Use detailed for shipping or payment data.",
+                    "description": "Default concise. Use detailed for the config or data paths.",
                 },
             },
         },
     },
-    "orders_refund": {
+    "jobs_start": {
         "description": (
-            "Refund part or all of one order to the original payment method. Needs an "
-            "order_id from orders_search. Returns status 'refunded', or 'needs_approval' "
-            "when a person has to confirm first; in that case nothing has been paid yet. "
-            "Within one run, equal refunds on the same order count as one: a repeated call "
-            "pays nothing and returns already_refunded true."
+            "Start one training job for an experiment on the GPU cluster. Needs an "
+            "experiment_id from experiments_search. Returns status 'started', or "
+            "'needs_approval' when a person has to confirm first; in that case nothing is "
+            "running yet. Within one run, calls with equal arguments count as one job: a "
+            "repeated call starts nothing and returns already_started true. To train the "
+            "same experiment twice, pass a different seed."
         ),
         "input_schema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["order_id", "amount_cents"],
+            "required": ["experiment_id", "gpu_count", "max_hours"],
             "properties": {
-                "order_id": {
+                "experiment_id": {
                     "type": "string",
-                    "pattern": r"^ord_[0-9]{4}$",
-                    "description": "Order id from orders_search, e.g. ord_1001.",
+                    "pattern": r"^exp_[0-9]{4}$",
+                    "description": "Experiment id from experiments_search, e.g. exp_1001.",
                 },
-                "amount_cents": {
+                "gpu_count": {
                     "type": "integer",
                     "minimum": 1,
-                    "description": "Amount to refund in cents: 1250 means 12.50.",
+                    "maximum": 8,
+                    "description": "Number of GPUs for the job.",
+                },
+                "max_hours": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 72,
+                    "description": "The cluster stops the job after this many hours.",
+                },
+                "seed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Random seed. Default 0.",
                 },
             },
         },
@@ -91,27 +104,27 @@ class ToolError(Exception):
         self.reason, self.message, self.hint = reason, message, hint
 
 
-class FakePayments:
-    """Stands in for a provider that honours idempotency keys."""
+class FakeCluster:
+    """Stands in for a cluster API that honours idempotency keys."""
 
     def __init__(self):
-        self.refunds = {}
-        self.fail_after_paying = None
+        self.jobs = {}
+        self.fail_after_starting = None
 
-    def refund(self, order_id, amount_cents, key):
-        new_refund = (f"re_{len(self.refunds) + 1}", order_id, amount_cents)
-        refund_id = self.refunds.setdefault(key, new_refund)[0]
-        if self.fail_after_paying:
-            error, self.fail_after_paying = self.fail_after_paying, None
+    def start(self, project_name, gpu_hours, key):
+        new_job = (f"job_{len(self.jobs) + 1}", project_name, gpu_hours)
+        job_id = self.jobs.setdefault(key, new_job)[0]
+        if self.fail_after_starting:
+            error, self.fail_after_starting = self.fail_after_starting, None
             raise error("the answer was lost")
-        return refund_id
+        return job_id
 
     def find(self, key):
-        refund = self.refunds.get(key)
-        return refund[0] if refund else None
+        job = self.jobs.get(key)
+        return job[0] if job else None
 
-    def total_refunded(self, order_id):
-        return sum(amount for _, order, amount in self.refunds.values() if order == order_id)
+    def gpu_hours_booked(self, project_name):
+        return sum(hours for _, project, hours in self.jobs.values() if project == project_name)
 
 
 @dataclass
@@ -119,8 +132,8 @@ class Context:
     """What the harness knows and the model never supplies."""
 
     run_id: str
-    orders: dict
-    payments: FakePayments
+    experiments: dict
+    cluster: FakeCluster
     approved: set = field(default_factory=set)
 
 
@@ -130,68 +143,74 @@ def action_key(ctx, name, args):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def orders_search(ctx, customer_email, limit=5, offset=0, response_format="concise"):
-    email = customer_email.casefold()
-    matches = [o for o in ctx.orders.values() if o["customer_email"].casefold() == email]
-    matches.sort(key=lambda o: o["created_at"], reverse=True)
+def experiments_search(ctx, project_name, limit=5, offset=0, response_format="concise"):
+    matches = [e for e in ctx.experiments.values() if e["project_name"] == project_name]
+    matches.sort(key=lambda e: e["created_at"], reverse=True)
     page = matches[offset:offset + limit]
     if response_format == "concise":
-        keep = ("order_id", "status", "total_cents", "items")
-        page = [{k: o[k] for k in keep} for o in page]
-    return {"orders": page, "total_matches": len(matches), "response_format": response_format}
+        keep = ("experiment_id", "name", "status", "eval_loss")
+        page = [{k: e[k] for k in keep} for e in page]
+    return {"experiments": page, "total_matches": len(matches), "response_format": response_format}
 
 
-def orders_refund(ctx, order_id, amount_cents):
-    order = ctx.orders.get(order_id)
-    if order is None:
+def jobs_start(ctx, experiment_id, gpu_count, max_hours, seed=0):
+    experiment = ctx.experiments.get(experiment_id)
+    if experiment is None:
         raise ToolError(
-            "order_not_found",
-            f"No order {order_id}.",
-            "Call orders_search with the customer's email and use an order_id it returns.",
+            "experiment_not_found",
+            f"No experiment {experiment_id}.",
+            "Call experiments_search with the project name and use an experiment_id it returns.",
         )
-    key = action_key(ctx, "orders_refund", {"order_id": order_id, "amount_cents": amount_cents})
-    # A replay comes first: no later check may claim that a paid refund was not paid.
-    done = ctx.payments.find(key)
-    if done:
-        return refunded(done, amount_cents, already_refunded=True)
-    if order["status"] not in REFUNDABLE_STATUSES:
+    args = {
+        "experiment_id": experiment_id,
+        "gpu_count": gpu_count,
+        "max_hours": max_hours,
+        "seed": seed,
+    }
+    key = action_key(ctx, "jobs_start", args)
+    gpu_hours = gpu_count * max_hours
+    # A replay comes first: no later check may claim that a running job was not started.
+    running = ctx.cluster.find(key)
+    if running:
+        return started(running, gpu_hours, already_started=True)
+    if experiment["status"] == "archived":
         raise ToolError(
-            "not_refundable",
-            f"Order {order_id} has status {order['status']}.",
-            "Do not retry. Tell the user that this order cannot be refunded.",
+            "experiment_archived",
+            f"Experiment {experiment_id} is archived.",
+            "Do not retry. Tell the user that archived experiments cannot be trained.",
         )
-    earlier = ctx.payments.total_refunded(order_id)
-    refundable = order["total_cents"] - earlier
-    if amount_cents > refundable:
+    project_name = experiment["project_name"]
+    booked = ctx.cluster.gpu_hours_booked(project_name)
+    if booked + gpu_hours > QUOTA_GPU_HOURS:
         raise ToolError(
-            "amount_too_high",
-            f"Order {order_id} has {refundable} cents left to refund.",
-            "Tell the user how much is left, and ask before refunding a different amount.",
+            "over_quota",
+            f"Project {project_name} has {QUOTA_GPU_HOURS - booked} GPU-hours left.",
+            "Tell the user how much is left, and ask before starting a smaller job.",
         )
-    # Count earlier refunds too, so that splitting a large refund does not avoid approval.
-    if earlier + amount_cents > APPROVAL_LIMIT_CENTS and key not in ctx.approved:
-        return {"status": "needs_approval", "approval_id": key, "paid": False}
+    # Count earlier jobs too, so that splitting a large job does not avoid approval.
+    if booked + gpu_hours > APPROVAL_LIMIT_GPU_HOURS and key not in ctx.approved:
+        return {"status": "needs_approval", "approval_id": key, "started": False}
     try:
-        refund_id = ctx.payments.refund(order_id, amount_cents, key)
+        job_id = ctx.cluster.start(project_name, gpu_hours, key)
     except (TimeoutError, ConnectionError):
         raise ToolError(
             "outcome_unknown",
-            "The payment provider did not answer. The refund may or may not have gone through.",
-            "Call orders_refund again with the same arguments. It will not pay twice.",
+            "The cluster did not answer. The job may or may not be running.",
+            "Call jobs_start again with the same arguments. It will not start a second job.",
         ) from None
-    return refunded(refund_id, amount_cents, already_refunded=False)
+    return started(job_id, gpu_hours, already_started=False)
 
 
-def refunded(refund_id, amount_cents, already_refunded):
+def started(job_id, gpu_hours, already_started):
     return {
-        "status": "refunded",
-        "refund_id": refund_id,
-        "amount_cents": amount_cents,
-        "already_refunded": already_refunded,
+        "status": "started",
+        "job_id": job_id,
+        "gpu_hours": gpu_hours,
+        "already_started": already_started,
     }
 
 
-HANDLERS = {"orders_search": orders_search, "orders_refund": orders_refund}
+HANDLERS = {"experiments_search": experiments_search, "jobs_start": jobs_start}
 
 
 def validate(schema, args):
