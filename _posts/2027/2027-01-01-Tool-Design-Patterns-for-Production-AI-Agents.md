@@ -1,6 +1,6 @@
 ---
 title: "Tool Design Patterns for Production AI Agents"
-description: "Seven patterns for tools that AI agents call in production: task-shaped tools, strict inputs, small outputs, useful errors, idempotent writes, approval in code, and evals. With tested Python."
+description: "Seven patterns for tools that AI agents call in production: task-shaped tools, clear descriptions, strict inputs, small outputs, useful errors, idempotent writes, and approval in code. With tested Python."
 date: "2027-01-01T08:00:00+01:00"
 author: "gp"
 layout: "post"
@@ -10,9 +10,9 @@ published: true
 mermaid: true
 ---
 
-An agent asks your payment tool for a 45.00 refund. The provider pays, but its answer gets lost and the call times out. The agent sees an error and does what agents do: it tries again. Whether the customer now has 45.00 or 90.00 depends on how you built the tool, and no prompt will fix it afterwards.
+An agent asks your payment tool for a 45.00 refund. The provider pays, but its answer gets lost and the call times out. The agent sees an error and tries again. Whether the customer now has 45.00 or 90.00 depends on how you built the tool, and no prompt will fix it afterwards.
 
-This post continues the agent series. [ReAct](https://genmind.ch/posts/Building-ReAct-Agents-with-Microsoft-Agent-Framework-From-Theory-to-Production/), [Planning](https://genmind.ch/posts/Planning-Pattern-for-AI-Agents-Strategic-Reasoning-Before-Action/) and [multi-agent orchestration](https://genmind.ch/posts/Multi-Agent-Orchestration-Patterns-Building-Collaborative-AI-Teams/) decide when an agent acts. Tools decide what happens when it does. The code is plain Python with no dependencies, and the [full example with its tests](https://github.com/gsantopaolo/gsantopaolo.github.io/tree/main/examples/tool-design-patterns) is on GitHub.
+This post continues the agent series. The earlier ones, on [ReAct](https://genmind.ch/posts/Building-ReAct-Agents-with-Microsoft-Agent-Framework-From-Theory-to-Production/), [Planning](https://genmind.ch/posts/Planning-Pattern-for-AI-Agents-Strategic-Reasoning-Before-Action/) and [multi-agent orchestration](https://genmind.ch/posts/Multi-Agent-Orchestration-Patterns-Building-Collaborative-AI-Teams/) covered how an agent decides what to do. This one covers the tools it calls. The code is plain Python with no dependencies, and the [full example with its tests](https://github.com/gsantopaolo/gsantopaolo.github.io/tree/main/examples/tool-design-patterns) is on GitHub.
 
 ## Bottom line first
 
@@ -26,7 +26,7 @@ This post continues the agent series. [ReAct](https://genmind.ch/posts/Building-
 | 6. Make writes idempotent | A retry pays, sends or books twice |
 | 7. Enforce approval in code | The agent talks itself past a rule in the prompt |
 
-If you only have time for two, start with 6 and 7. The other five cost you accuracy and tokens. These two cost you money.
+If you only have time for two, start with 6 and 7, because getting those wrong can cost you money. Mistakes in the other five mostly cost accuracy and tokens.
 
 ## 1. Shape tools around tasks
 
@@ -56,7 +56,7 @@ This is the one for the search tool in the example:
 ),
 ```
 
-It says what comes back, which tool needs the result, what the tool cannot do, and what it withholds. The sentence about what it cannot do is the one people forget. Without it, the model will try a product name in the email field and see what happens.
+It says what comes back, which tool needs the result, what the tool cannot do, and what it withholds. Keep the sentence about what it cannot do. Without it, the model may put a product name in the email field.
 
 Name parameters after what they hold. `customer_email` is better than `customer`, and `amount_cents` is better than `amount`, because 45 could be 45 cents or 45 francs.
 
@@ -122,7 +122,7 @@ Be careful with hints on anything that moves money. When a refund is larger than
 
 ## 6. Make writes idempotent
 
-Back to the lost answer from the introduction. After a timeout on a write, the tool does not know whether the write happened, and it should say exactly that. What makes the retry safe is an idempotency key: the provider remembers the key and does not perform the same operation twice. Stripe's API works this way, and it also returns an error if you reuse a key with different parameters [5].
+After a timeout on a write, like the refund in the introduction, the tool does not know whether the write happened, and it should say so. What makes the retry safe is an idempotency key: the provider remembers the key and does not perform the same operation twice. Stripe's API works this way, and it also returns an error if you reuse a key with different parameters [5].
 
 ```mermaid
 sequenceDiagram
@@ -140,7 +140,7 @@ sequenceDiagram
     T-->>A: refunded, re_1
 ```
 
-With an agent, the question is where the key comes from. A fresh key for each tool call does not help, because the model's retry is a new tool call. Asking the model for a key means trusting it to repeat the same string. The example derives the key from what the agent is trying to do:
+The harder part is choosing the key. A fresh key for each tool call does not help, because the model's retry is a new tool call. Asking the model for a key means trusting it to repeat the same string. The example derives the key from what the agent is trying to do:
 
 ```python
 def action_key(ctx, name, args):
@@ -149,7 +149,7 @@ def action_key(ctx, name, args):
     return hashlib.sha256(raw.encode()).hexdigest()
 ```
 
-This has a price. Two refunds of 10.00 on the same order in the same run count as one. The result therefore carries `already_refunded: true` on a repeat, so the agent does not report 20.00. For refunds I prefer that mistake to the other one. For a tool that posts chat messages you may choose differently.
+The drawback is that two refunds of 10.00 on the same order in the same run count as one. The result therefore carries `already_refunded: true` on a repeat, so the agent does not report 20.00. For refunds I prefer that mistake to the other one. For a tool that posts chat messages you may choose differently.
 
 The replay check has to come before every other check. Otherwise a repeated refund can run into a limit that later refunds used up, and the tool reports "not paid" for money that has left.
 
@@ -157,7 +157,7 @@ The key covers one run only. A new run that picks up the same request gets a new
 
 ## 7. Enforce approval in code
 
-"Always ask before refunding more than 100.00" in a system prompt is a request. The model usually follows it, until a long conversation or an injected instruction gets in the way. The check belongs in the tool:
+"Always ask before refunding more than 100.00" in a system prompt is only an instruction, and a long conversation or an injected instruction can make the model ignore it. The check belongs in the tool:
 
 ```python
 key = action_key(ctx, "orders_refund", {"order_id": order_id, "amount_cents": amount_cents})
@@ -170,7 +170,7 @@ if earlier + amount_cents > APPROVAL_LIMIT_CENTS and key not in ctx.approved:
 
 The approval is tied to the same key, so a yes to 250.00 on one order covers that amount on that order and nothing else. `ctx.approved` is filled by your approval screen, and no tool can write to it.
 
-The `earlier` part closes a hole that is easy to miss. If the limit looks at one call at a time, an agent that is refused 170.00 can send 90.00 and then 80.00. It does not need bad intentions for that, only a goal and a refusal.
+The `earlier` part is there for split refunds. If the limit looked at one call at a time, an agent that needs approval for 170.00 could send 90.00 and then 80.00 without asking anyone.
 
 `needs_approval` is a normal result here, because nothing went wrong. The agent can tell the user that a person has to confirm, and carry on with other work.
 
@@ -198,7 +198,7 @@ The dispatcher also writes one log line per call: tool, run id, outcome, duratio
 
 ## Test the tool, then test the model
 
-These are separate jobs. Ordinary unit tests cover the tool, and the ones to write first are the unpleasant ones:
+Ordinary unit tests cover the tool. Start with the failures that cost the most:
 
 ```python
 @pytest.mark.parametrize("error", [TimeoutError, ConnectionResetError])
