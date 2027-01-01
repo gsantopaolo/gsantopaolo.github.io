@@ -1,6 +1,6 @@
 # Tool design patterns for AI agents
 
-Two agent tools for an invented machine learning team, `experiments_search` and `jobs_start`, and the dispatcher that guards them. The code needs Python 3.10 or later and no packages. The tests need pytest.
+Two agent tools for an invented machine learning team, `configs_search` and `jobs_start`, and the dispatcher that guards them. The code needs Python 3.10 or later and no packages. The tests need pytest.
 
 Blog post: [Tool Design Patterns for Production AI Agents](https://genmind.ch/posts/Tool-Design-Patterns-for-Production-AI-Agents/)
 
@@ -8,7 +8,7 @@ Blog post: [Tool Design Patterns for Production AI Agents](https://genmind.ch/po
 python -m pytest
 ```
 
-The experiments and the GPU cluster are in-memory fakes. Before you use the patterns for real:
+The training configs and the GPU cluster are in-memory fakes. Before you use the patterns for real:
 
 - Check who is asking. These tools let the caller use every project. If your users should not see each other's work, put the user's identity in `Context` and check it in both tools.
 - Store approvals and jobs in a database, and hold a lock on the project from the limit check until the job is recorded.

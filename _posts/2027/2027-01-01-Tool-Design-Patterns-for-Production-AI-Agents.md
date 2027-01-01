@@ -36,10 +36,10 @@ The definitions alone can be expensive. Anthropic gives an example of five MCP s
 
 Two ways to bring that down:
 
-- Merge operations that share their inputs. Renaming, tagging and archiving an experiment all need an experiment id and little else, so `experiments_rename`, `experiments_tag` and `experiments_archive` can become one `experiments_update` with an `action` parameter. Anthropic's docs recommend the same [3]. I would stop merging where the risk changes: starting a job spends GPU-hours, so `jobs_start` stays a separate tool.
+- Merge operations that share their inputs. Renaming, tagging and archiving a training config all need a config id and little else, so `configs_rename`, `configs_tag` and `configs_archive` can become one `configs_update` with an `action` parameter. Anthropic's docs recommend the same [3]. I would stop merging where the risk changes: starting a job spends GPU-hours, so `jobs_start` stays a separate tool.
 - Load definitions on demand when the catalog is large. Say the agent can reach your cluster, your code repository, your ticket system and your chat. For "train the baseline again with another seed" it needs two tools out of perhaps a hundred. With tool search [2], it starts with one small search tool, looks for "start a training job", and loads only the definitions that match.
 
-Prefix the names as well. `experiments_search` says what it searches, and it still makes sense when a second server brings its own `search`.
+Prefix the names as well. `configs_search` says what it searches, and it still makes sense when a second server brings its own `search`.
 
 ## 2. Write the description as a prompt
 
@@ -49,9 +49,9 @@ This is the one for the search tool in the example:
 
 ```python
 "description": (
-    "Find the experiments of one project, newest first. Returns experiment_id, name, "
-    "status and eval_loss for each. Use it to get the experiment_id that jobs_start "
-    "needs. It does not search by metric or by date. The training config and the "
+    "Find the training configs of one project, newest first. Returns config_id, name, "
+    "status and eval_loss for each. Use it to get the config_id that jobs_start "
+    "needs. It does not search by metric or by date. The hyperparameters and the "
     "data paths are left out unless you pass response_format='detailed'."
 ),
 ```
@@ -65,10 +65,10 @@ Name parameters after what they hold. `project_name` is better than `project`, a
 A schema narrows what the model can send: an `enum` for a closed set, a `pattern` for an id, a `minimum` and `maximum` for a number, and `additionalProperties: false` for everything you did not think of.
 
 ```python
-"experiment_id": {
+"config_id": {
     "type": "string",
-    "pattern": r"^exp_[0-9]{4}$",
-    "description": "Experiment id from experiments_search, e.g. exp_1001.",
+    "pattern": r"^cfg_[0-9]{4}$",
+    "description": "Config id from configs_search, e.g. cfg_1001.",
 },
 "max_hours": {
     "type": "integer",
@@ -80,7 +80,7 @@ A schema narrows what the model can send: an `enum` for a closed set, a `pattern
 
 Some model APIs can constrain the arguments to your schema. Turn that on, and validate on the server anyway. The MCP specification says servers MUST "validate all tool inputs" [4], and your tool may have callers that never went through that API.
 
-One detail in Python: check with `re.fullmatch`. With `re.match`, the same pattern accepts `"exp_1001\n"`, because `$` also matches before a trailing newline.
+One detail in Python: check with `re.fullmatch`. With `re.match`, the same pattern accepts `"cfg_1001\n"`, because `$` also matches before a trailing newline.
 
 Also decide what the model must never supply. The run id, the user's identity and the approval state come from your harness. If `approved` were a parameter, sooner or later the model would set it to `true`.
 
@@ -91,14 +91,14 @@ Everything a tool returns stays in the context and is paid for again on each fol
 ```python
 page = matches[offset:offset + limit]
 if response_format == "concise":
-    keep = ("experiment_id", "name", "status", "eval_loss")
-    page = [{k: e.get(k) for k in keep} for e in page]
-return {"experiments": page, "total_matches": len(matches), "response_format": response_format}
+    keep = ("config_id", "name", "status", "eval_loss")
+    page = [{k: c.get(k) for k in keep} for c in page]
+return {"configs": page, "total_matches": len(matches), "response_format": response_format}
 ```
 
-With the two small experiments in the example, the detailed result is 832 bytes and the concise one is 277. Anthropic shows a similar ratio for a Slack thread: 206 tokens against 72 [1].
+With the two small configs in the example, the detailed result is 838 bytes and the concise one is 265. Anthropic shows a similar ratio for a Slack thread: 206 tokens against 72 [1].
 
-`total_matches` matters as much as the cut. If a tool returns five experiments out of forty without saying so, the agent will compare those five and report the best one as the best of the project.
+`total_matches` matters as much as the cut. If a tool returns five training configs out of forty without saying so, the agent will compare those five and report the best one as the best of the project.
 
 ## 5. Write errors for the model
 
@@ -110,9 +110,9 @@ In the example, every expected error has a stable `reason` for your dashboards, 
 {
   "is_error": true,
   "content": {
-    "reason": "experiment_not_found",
-    "message": "No experiment exp_9999.",
-    "hint": "Call experiments_search with the project name and use an experiment_id it returns."
+    "reason": "config_not_found",
+    "message": "No config cfg_9999.",
+    "hint": "Call configs_search with the project name and use a config_id it returns."
   }
 }
 ```
@@ -130,12 +130,12 @@ sequenceDiagram
     participant A as Agent
     participant T as jobs_start
     participant C as GPU cluster
-    A->>T: train exp_1001
+    A->>T: train cfg_1001
     T->>C: start with key K
     C-->>C: starts job_1, stores K
     C--xT: answer lost
     T-->>A: outcome_unknown, call again
-    A->>T: train exp_1001
+    A->>T: train cfg_1001
     T->>C: anything running for key K?
     C-->>T: yes, job_1
     T-->>A: already started, job_1
@@ -150,7 +150,7 @@ def action_key(ctx, name, args):
     return hashlib.sha256(raw.encode()).hexdigest()
 ```
 
-The drawback is that two equal jobs in the same run count as one, even when you want both. The result therefore carries `already_started: true` on a repeat, so the agent does not report two jobs. If you do want to train the same experiment twice, the seed is an argument, and a different seed gives a different key.
+The drawback is that two equal jobs in the same run count as one, even when you want both. The result therefore carries `already_started: true` on a repeat, so the agent does not report two jobs. If you do want to train the same config twice, the seed is an argument, and a different seed gives a different key.
 
 The replay check has to come before every other check. Otherwise a repeated call can run into a limit that later jobs used up, and the tool reports "not started" for a job that is running.
 
@@ -170,7 +170,7 @@ if booked + gpu_hours > APPROVAL_LIMIT_GPU_HOURS and key not in ctx.approved:
     return {"status": "needs_approval", "approval_id": key, "started": False}
 ```
 
-The approval is tied to the same key, so a yes to eight GPUs for 24 hours on one experiment covers that job and nothing else. `ctx.approved` is filled by your approval screen, and no tool can write to it.
+The approval is tied to the same key, so a yes to eight GPUs for 24 hours on one config covers that job and nothing else. `ctx.approved` is filled by your approval screen, and no tool can write to it.
 
 The `booked` part is there for split jobs. If the limit looked at one call at a time, an agent that needs approval for 170 GPU-hours could start one job of 90 and another of 80 without asking anyone.
 

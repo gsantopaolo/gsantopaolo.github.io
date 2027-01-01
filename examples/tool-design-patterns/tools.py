@@ -1,6 +1,6 @@
 """Two agent tools and the dispatcher that guards them. Standard library only.
 
-The experiments and the GPU cluster are in-memory fakes. The patterns are the point:
+The training configs and the GPU cluster are in-memory fakes. The patterns are the point:
 task-shaped tools, strict inputs, errors the model can act on, idempotent writes,
 and approval enforced in code.
 """
@@ -18,11 +18,11 @@ APPROVAL_LIMIT_GPU_HOURS = 100
 QUOTA_GPU_HOURS = 500
 
 TOOLS = {
-    "experiments_search": {
+    "configs_search": {
         "description": (
-            "Find the experiments of one project, newest first. Returns experiment_id, name, "
-            "status and eval_loss for each. Use it to get the experiment_id that jobs_start "
-            "needs. It does not search by metric or by date. The training config and the "
+            "Find the training configs of one project, newest first. Returns config_id, name, "
+            "status and eval_loss for each. Use it to get the config_id that jobs_start "
+            "needs. It does not search by metric or by date. The hyperparameters and the "
             "data paths are left out unless you pass response_format='detailed'."
         ),
         "input_schema": {
@@ -39,39 +39,39 @@ TOOLS = {
                     "type": "integer",
                     "minimum": 1,
                     "maximum": 20,
-                    "description": "Maximum experiments to return. Default 5.",
+                    "description": "Maximum configs to return. Default 5.",
                 },
                 "offset": {
                     "type": "integer",
                     "minimum": 0,
-                    "description": "Experiments to skip, for the next page. Default 0.",
+                    "description": "Configs to skip, for the next page. Default 0.",
                 },
                 "response_format": {
                     "type": "string",
                     "enum": ["concise", "detailed"],
-                    "description": "Default concise. Use detailed for the config or data paths.",
+                    "description": "Default concise. Use detailed for hyperparameters or data paths.",
                 },
             },
         },
     },
     "jobs_start": {
         "description": (
-            "Start one training job for an experiment on the GPU cluster. Needs an "
-            "experiment_id from experiments_search. Returns status 'started', or "
+            "Start one training job for a training config on the GPU cluster. Needs an "
+            "config_id from configs_search. Returns status 'started', or "
             "'needs_approval' when a person has to confirm first; in that case nothing is "
             "running yet. Within one run, calls with equal arguments count as one job: a "
             "repeated call starts nothing and returns already_started true. To train the "
-            "same experiment twice, pass a different seed."
+            "same config twice, pass a different seed."
         ),
         "input_schema": {
             "type": "object",
             "additionalProperties": False,
-            "required": ["experiment_id", "gpu_count", "max_hours"],
+            "required": ["config_id", "gpu_count", "max_hours"],
             "properties": {
-                "experiment_id": {
+                "config_id": {
                     "type": "string",
-                    "pattern": r"^exp_[0-9]{4}$",
-                    "description": "Experiment id from experiments_search, e.g. exp_1001.",
+                    "pattern": r"^cfg_[0-9]{4}$",
+                    "description": "Config id from configs_search, e.g. cfg_1001.",
                 },
                 "gpu_count": {
                     "type": "integer",
@@ -132,7 +132,7 @@ class Context:
     """What the harness knows and the model never supplies."""
 
     run_id: str
-    experiments: dict
+    configs: dict
     cluster: FakeCluster
     approved: set = field(default_factory=set)
 
@@ -143,19 +143,19 @@ def action_key(ctx, name, args):
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def experiments_search(ctx, project_name, limit=5, offset=0, response_format="concise"):
-    matches = [e for e in ctx.experiments.values() if e["project_name"] == project_name]
-    matches.sort(key=lambda e: e["created_at"], reverse=True)
+def configs_search(ctx, project_name, limit=5, offset=0, response_format="concise"):
+    matches = [c for c in ctx.configs.values() if c["project_name"] == project_name]
+    matches.sort(key=lambda c: c["created_at"], reverse=True)
     page = matches[offset:offset + limit]
     if response_format == "concise":
-        keep = ("experiment_id", "name", "status", "eval_loss")
-        page = [{k: e.get(k) for k in keep} for e in page]
-    return {"experiments": page, "total_matches": len(matches), "response_format": response_format}
+        keep = ("config_id", "name", "status", "eval_loss")
+        page = [{k: c.get(k) for k in keep} for c in page]
+    return {"configs": page, "total_matches": len(matches), "response_format": response_format}
 
 
-def jobs_start(ctx, experiment_id, gpu_count, max_hours, seed=0):
+def jobs_start(ctx, config_id, gpu_count, max_hours, seed=0):
     args = {
-        "experiment_id": experiment_id,
+        "config_id": config_id,
         "gpu_count": gpu_count,
         "max_hours": max_hours,
         "seed": seed,
@@ -166,20 +166,20 @@ def jobs_start(ctx, experiment_id, gpu_count, max_hours, seed=0):
     running = ctx.cluster.find(key)
     if running:
         return started(running, gpu_hours, already_started=True)
-    experiment = ctx.experiments.get(experiment_id)
-    if experiment is None:
+    config = ctx.configs.get(config_id)
+    if config is None:
         raise ToolError(
-            "experiment_not_found",
-            f"No experiment {experiment_id}.",
-            "Call experiments_search with the project name and use an experiment_id it returns.",
+            "config_not_found",
+            f"No config {config_id}.",
+            "Call configs_search with the project name and use a config_id it returns.",
         )
-    if experiment["status"] == "archived":
+    if config["status"] == "archived":
         raise ToolError(
-            "experiment_archived",
-            f"Experiment {experiment_id} is archived.",
-            "Do not retry. Tell the user that archived experiments cannot be trained.",
+            "config_archived",
+            f"Config {config_id} is archived.",
+            "Do not retry. Tell the user that archived configs cannot be used for training.",
         )
-    project_name = experiment["project_name"]
+    project_name = config["project_name"]
     booked = ctx.cluster.gpu_hours_booked(project_name)
     if booked + gpu_hours > QUOTA_GPU_HOURS:
         raise ToolError(
@@ -210,7 +210,7 @@ def started(job_id, gpu_hours, already_started):
     }
 
 
-HANDLERS = {"experiments_search": experiments_search, "jobs_start": jobs_start}
+HANDLERS = {"configs_search": configs_search, "jobs_start": jobs_start}
 
 
 def validate(schema, args):
