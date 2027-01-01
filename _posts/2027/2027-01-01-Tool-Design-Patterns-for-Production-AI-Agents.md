@@ -30,7 +30,7 @@ If you only have time for two, start with 6 and 7, because getting those wrong c
 
 ## 1. Shape tools around tasks
 
-The quickest way to give an agent tools is to expose every endpoint of an existing API. Anthropic calls this "a common error": "tools that merely wrap existing software functionality or API endpoints" [1]. Your REST API was designed for a developer who reads the docs once and then writes a loop. An agent reads the definitions on every request and pays tokens for each step of that loop.
+The quickest way to give an agent tools is to expose every endpoint of an existing API. Anthropic calls this "a common error": "tools that merely wrap existing software functionality or API endpoints" [1]. Your REST API was designed for a developer who reads the docs once and then builds on it: a data layer that makes the calls, a business layer that combines them. An agent has no such layers. It reads the definitions on every request, combines the calls itself, and pays tokens for each one.
 
 The definitions alone can be expensive. Anthropic gives an example of five MCP servers with 58 tools that use about 55,000 tokens "before the conversation even starts" [2].
 
