@@ -780,7 +780,7 @@ The Planning pattern excels at predictable workflows, but there are scenarios wh
 - Agent searches catalog during planning
 - Load tools on-demand instead of upfront
 
-**Coming soon**: [Tool Design Patterns for Production AI Agents](https://genmind.ch/posts/Tool-Design-Patterns-for-Production-AI-Agents/)
+**Read more**: [Tool Design Patterns for Production AI Agents](https://genmind.ch/posts/Tool-Design-Patterns-for-Production-AI-Agents/)
 
 ---
 

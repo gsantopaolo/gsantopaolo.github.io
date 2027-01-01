@@ -1,0 +1,237 @@
+---
+title: "Tool Design Patterns for Production AI Agents"
+description: "Seven patterns for tools that AI agents call in production: task-shaped tools, strict inputs, small outputs, useful errors, idempotent writes, approval in code, and evals. With tested Python."
+date: "2027-01-01T08:00:00+01:00"
+author: "gp"
+layout: "post"
+image: "/content/2027/01/tool-design.png"
+categories: [AI Agents, Tool Design, API Integration, Production Engineering]
+published: true
+mermaid: true
+---
+
+An agent asks your payment tool for a 45.00 refund. The provider pays, but its answer gets lost and the call times out. The agent sees an error and does what agents do: it tries again. Whether the customer now has 45.00 or 90.00 depends on how you built the tool, and no prompt will fix it afterwards.
+
+This post continues the agent series. [ReAct](https://genmind.ch/posts/Building-ReAct-Agents-with-Microsoft-Agent-Framework-From-Theory-to-Production/), [Planning](https://genmind.ch/posts/Planning-Pattern-for-AI-Agents-Strategic-Reasoning-Before-Action/) and [multi-agent orchestration](https://genmind.ch/posts/Multi-Agent-Orchestration-Patterns-Building-Collaborative-AI-Teams/) decide when an agent acts. Tools decide what happens when it does. The code is plain Python with no dependencies, and the [full example with its tests](https://github.com/gsantopaolo/gsantopaolo.github.io/tree/main/examples/tool-design-patterns) is on GitHub.
+
+## Bottom line first
+
+| Pattern | Failure it prevents |
+|---|---|
+| 1. Shape tools around tasks | The agent picks the wrong tool, or needs five calls for one job |
+| 2. Write the description as a prompt | The agent calls the right tool at the wrong time |
+| 3. Refuse bad input early | Invented arguments reach your backend |
+| 4. Return little, and say what you left out | Tool output fills the context window |
+| 5. Write errors for the model | The agent repeats the same failing call |
+| 6. Make writes idempotent | A retry pays, sends or books twice |
+| 7. Enforce approval in code | The agent talks itself past a rule in the prompt |
+
+If you only have time for two, start with 6 and 7. The other five cost you accuracy and tokens. These two cost you money.
+
+## 1. Shape tools around tasks
+
+The quickest way to give an agent tools is to expose every endpoint of an existing API. Anthropic calls this "a common error": "tools that merely wrap existing software functionality or API endpoints" [1]. Your REST API was designed for a developer who reads the docs once and then writes a loop. An agent reads the definitions on every request and pays tokens for each step of that loop.
+
+The definitions alone can be expensive. Anthropic gives an example of five MCP servers with 58 tools that use about 55,000 tokens "before the conversation even starts" [2].
+
+Two ways to bring that down:
+
+- Merge operations that share their inputs. Anthropic's docs suggest one tool with an `action` parameter in place of `create_pr`, `review_pr` and `merge_pr` [3]. I would stop merging where the risk changes: reading an order and refunding it need different permissions, so they stay separate tools.
+- Load definitions on demand when the catalog is large. In Anthropic's internal tests on MCP evaluations, tool search raised Opus 4.5 from 79.5% to 88.1% accuracy [2]. That is a vendor testing its own feature, so measure it on your catalog.
+
+Prefix the names as well. `orders_search` and `orders_refund` tell the model what belongs together, and they still make sense when a second server brings its own `search`.
+
+## 2. Write the description as a prompt
+
+The description is the only documentation the model gets. Anthropic's docs call it "by far the most important factor in tool performance" and ask for at least three to four sentences [3].
+
+This is the one for the search tool in the example:
+
+```python
+"description": (
+    "Find a customer's orders by email address, newest first. Returns order_id, "
+    "status, total_cents and item names for each order. Use it to get the order_id "
+    "that orders_refund needs. It does not search by product or by date. Shipping "
+    "and payment fields are left out unless you pass response_format='detailed'."
+),
+```
+
+It says what comes back, which tool needs the result, what the tool cannot do, and what it withholds. The sentence about what it cannot do is the one people forget. Without it, the model will try a product name in the email field and see what happens.
+
+Name parameters after what they hold. `customer_email` is better than `customer`, and `amount_cents` is better than `amount`, because 45 could be 45 cents or 45 francs.
+
+## 3. Refuse bad input early
+
+A schema narrows what the model can send: an `enum` for a closed set, a `pattern` for an id, a `minimum` and `maximum` for a number, and `additionalProperties: false` for everything you did not think of.
+
+```python
+"order_id": {
+    "type": "string",
+    "pattern": r"^ord_[0-9]{4}$",
+    "description": "Order id from orders_search, e.g. ord_1001.",
+},
+"amount_cents": {
+    "type": "integer",
+    "minimum": 1,
+    "description": "Amount to refund in cents: 1250 means 12.50.",
+},
+```
+
+Some model APIs can constrain the arguments to your schema. Turn that on, and validate on the server anyway. The MCP specification says servers MUST "validate all tool inputs" [4], and your tool may have callers that never went through that API.
+
+One detail in Python: check with `re.fullmatch`. With `re.match`, the same pattern accepts `"ord_1001\n"`, because `$` also matches before a trailing newline.
+
+Also decide what the model must never supply. The run id, the user's identity and the approval state come from your harness. If `approved` were a parameter, sooner or later the model would set it to `true`.
+
+## 4. Return little, and say what you left out
+
+Everything a tool returns stays in the context and is paid for again on each following turn. ([Your LLM Has Amnesia](https://genmind.ch/posts/Your-LLM-Has-Amnesia-A-Production-Guide-to-Memory-That-Actually-Works/) has the cost math.) So the default answer should be small, with a way to ask for more:
+
+```python
+page = matches[offset:offset + limit]
+if response_format == "concise":
+    keep = ("order_id", "status", "total_cents", "items")
+    page = [{k: o[k] for k in keep} for o in page]
+return {"orders": page, "total_matches": len(matches), "response_format": response_format}
+```
+
+With the two small orders in the example, the detailed result is 918 bytes and the concise one is 283. Anthropic shows a similar ratio for a Slack thread: 206 tokens against 72 [1].
+
+`total_matches` matters as much as the cut. If a tool returns five orders out of forty without saying so, the agent will tell the customer that they have five orders.
+
+## 5. Write errors for the model
+
+MCP separates two kinds of failure. Protocol errors cover things like an unknown tool or a malformed request. Tool execution errors come back as a normal result with `isError: true`, and they "contain actionable feedback that language models can use to self-correct" [4]. If the model can do something about the failure, it belongs in the second group.
+
+In the example, every expected error has a stable `reason` for your dashboards, a message, and a hint that names the next step:
+
+```json
+{
+  "is_error": true,
+  "content": {
+    "reason": "order_not_found",
+    "message": "No order ord_9999.",
+    "hint": "Call orders_search with the customer's email and use an order_id it returns."
+  }
+}
+```
+
+Unexpected exceptions get the opposite treatment. The stack trace goes to your log, and the model only learns that the tool failed and that it should stop. A raw traceback wastes tokens and can leak hostnames, queries or customer data into a conversation.
+
+Be careful with hints on anything that moves money. When a refund is larger than what is left on the order, an obvious hint is "retry with 4500 or less". An agent will follow it and refund an amount nobody asked for. The example tells it to go back to the user.
+
+## 6. Make writes idempotent
+
+Back to the lost answer from the introduction. After a timeout on a write, the tool does not know whether the write happened, and it should say exactly that. What makes the retry safe is an idempotency key: the provider remembers the key and does not perform the same operation twice. Stripe's API works this way, and it also returns an error if you reuse a key with different parameters [5].
+
+```mermaid
+sequenceDiagram
+    participant A as Agent
+    participant T as orders_refund
+    participant P as Payment provider
+    A->>T: refund ord_1001, 4500 cents
+    T->>P: refund with key K
+    P-->>P: pays, stores K
+    P--xT: answer lost
+    T-->>A: outcome_unknown, call again
+    A->>T: refund ord_1001, 4500 cents
+    T->>P: refund with the same key K
+    P-->>T: already done, refund re_1
+    T-->>A: refunded, re_1
+```
+
+With an agent, the question is where the key comes from. A fresh key for each tool call does not help, because the model's retry is a new tool call. Asking the model for a key means trusting it to repeat the same string. The example derives the key from what the agent is trying to do:
+
+```python
+def action_key(ctx, name, args):
+    """Same run, tool and arguments give the same key."""
+    raw = json.dumps([ctx.run_id, name, args], sort_keys=True)
+    return hashlib.sha256(raw.encode()).hexdigest()
+```
+
+This has a price. Two refunds of 10.00 on the same order in the same run count as one. The result therefore carries `already_refunded: true` on a repeat, so the agent does not report 20.00. For refunds I prefer that mistake to the other one. For a tool that posts chat messages you may choose differently.
+
+The replay check has to come before every other check. Otherwise a repeated refund can run into a limit that later refunds used up, and the tool reports "not paid" for money that has left.
+
+The key covers one run only. A new run that picks up the same request gets a new key, so use a durable request id if your runs can restart. Provider keys also expire. Stripe's v1 API can remove them once they are at least 24 hours old [5], so an agent that resumes after a weekend needs its own record of what it has done.
+
+## 7. Enforce approval in code
+
+"Always ask before refunding more than 100.00" in a system prompt is a request. The model usually follows it, until a long conversation or an injected instruction gets in the way. The check belongs in the tool:
+
+```python
+key = action_key(ctx, "orders_refund", {"order_id": order_id, "amount_cents": amount_cents})
+earlier = ctx.payments.total_refunded(order_id)
+...
+# Count earlier refunds too, so that splitting a large refund does not avoid approval.
+if earlier + amount_cents > APPROVAL_LIMIT_CENTS and key not in ctx.approved:
+    return {"status": "needs_approval", "approval_id": key, "paid": False}
+```
+
+The approval is tied to the same key, so a yes to 250.00 on one order covers that amount on that order and nothing else. `ctx.approved` is filled by your approval screen, and no tool can write to it.
+
+The `earlier` part closes a hole that is easy to miss. If the limit looks at one call at a time, an agent that is refused 170.00 can send 90.00 and then 80.00. It does not need bad intentions for that, only a goal and a refusal.
+
+`needs_approval` is a normal result here, because nothing went wrong. The agent can tell the user that a person has to confirm, and carry on with other work.
+
+MCP lets a server mark a tool as destructive or read-only. Those annotations help a client decide what to show, but the specification says clients MUST treat them as untrusted unless the server is trusted [4]. For sandboxing and least privilege around the tools, see [Securing AI Agents with Zero Trust](https://genmind.ch/posts/Securing-AI-Agents-with-Zero-Trust-and-Sandboxing/).
+
+## Put the guards in one place
+
+If every tool does its own validation, error handling and logging, one of them will forget something. Send all calls through one dispatcher:
+
+```mermaid
+flowchart LR
+    M[Model] --> D[Dispatcher]
+    D --> V{Arguments valid?}
+    V -->|no| E[Error with a hint]
+    V -->|yes| H[Tool]
+    H -->|expected failure| E
+    H -->|crash| C[Trace to the log<br/>short error to the model]
+    H -->|success| R[Result]
+    E --> M
+    C --> M
+    R --> M
+```
+
+The dispatcher also writes one log line per call: tool, run id, outcome, duration and result size. It leaves the arguments out, because they contain customer data. Two numbers from that log are worth a chart. `outcome` by tool shows which description or schema confuses the model, and `result_bytes` shows which tool is filling the context.
+
+## Test the tool, then test the model
+
+These are separate jobs. Ordinary unit tests cover the tool, and the ones to write first are the unpleasant ones:
+
+```python
+@pytest.mark.parametrize("error", [TimeoutError, ConnectionResetError])
+def test_retry_after_lost_response_pays_once(ctx, error):
+    ctx.payments.fail_after_paying = error
+    assert refund(ctx)["content"]["reason"] == "outcome_unknown"
+    assert refund(ctx)["content"]["status"] == "refunded"
+    assert len(ctx.payments.refunds) == 1
+```
+
+The example has 26 tests and they run in well under a second. They say nothing about whether a model will choose the right tool. For that you need an eval: real user requests, the real model, and a check on which tools it called with which arguments. Include requests where the right answer is to call nothing. Run it again whenever you edit a description, because a wording that wins one request can lose another.
+
+## What the example leaves out
+
+The example trusts the caller with every customer's orders, as an internal support desk might. An agent that talks to customers needs the customer's identity from the harness, and both tools have to check it.
+
+Approvals and refunds live in memory, so a restart forgets them. In production they belong in a database, and the limit check and the payment must happen under a lock, or two parallel calls can both pass. The small `validate` function covers only the schema keywords used here; use a full JSON Schema library. Rate limits and real network timeouts are missing too.
+
+## Where to start on Monday
+
+1. List your agent's tools and mark each one that pays, sends, books or deletes.
+2. For each marked tool, make the provider time out after it has done the work, and let the agent retry. Count the results.
+3. Look for rules that exist only in the system prompt, and move the ones that protect money or data into the tool.
+4. Read your last 50 tool errors as if you were the model. Rewrite the ones that do not tell you what to do next.
+
+## References
+
+[1] Anthropic, "Writing effective tools for agents", September 2025. [anthropic.com/engineering/writing-tools-for-agents](https://www.anthropic.com/engineering/writing-tools-for-agents)
+
+[2] Anthropic, "Introducing advanced tool use on the Claude Developer Platform", November 2025. [anthropic.com/engineering/advanced-tool-use](https://www.anthropic.com/engineering/advanced-tool-use)
+
+[3] Anthropic, "Define tools", Claude documentation. [platform.claude.com/docs](https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools)
+
+[4] Model Context Protocol, "Tools", specification 2025-11-25. [modelcontextprotocol.io/specification](https://modelcontextprotocol.io/specification/2025-11-25/server/tools)
+
+[5] Stripe, "Idempotent requests", API reference. [docs.stripe.com/api/idempotent_requests](https://docs.stripe.com/api/idempotent_requests)

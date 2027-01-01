@@ -713,7 +713,7 @@ ReAct excels at dynamic, multi-step tasks. But it's not always the right pattern
 - Planning Pattern for AI Agents *(Published)*
 - Multi-Agent Orchestration Patterns *(April 2026)*
 - Memory and Context Management *(April 2026)*
-- Tool Design Patterns for Production Agents *(May 2026)*
+- [Tool Design Patterns for Production AI Agents](https://genmind.ch/posts/Tool-Design-Patterns-for-Production-AI-Agents/) *(Published)*
 
 <!-- **Source**: Comparison derived from [Microsoft Learn - Agent Framework Overview](https://learn.microsoft.com/en-us/agent-framework/overview/agent-framework-overview) -->
 
